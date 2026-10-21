@@ -1,0 +1,16 @@
+<div class="scoreboard">
+    @foreach (var row in Rows)
+    {
+        <div class="score-row @(row.PlayerId == MyId ? "is-me" : "") @(Final && row.Rank <= 3 ? "podium podium-" + row.Rank : "")">
+            <span class="rank">@(Final && row.Rank <= 3 ? new[] { "🥇", "🥈", "🥉" }[row.Rank - 1] : row.Rank.ToString("00"))</span>
+            <span class="player-name">@row.Name @if (row.PlayerId == MyId) { <small>ты</small> }</span>
+            <strong class="@(row.Statistics.Score < 0 ? "negative" : "")">@row.Statistics.Score.ToString("N0")</strong>
+        </div>
+    }
+    @if (Rows.Count == 0) { <p class="muted empty">Пока никого. Самое время присоединиться.</p> }
+</div>
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<ScoreboardRow> Rows { get; set; } = [];
+    [Parameter] public Guid? MyId { get; set; }
+    [Parameter] public bool Final { get; set; }
+}

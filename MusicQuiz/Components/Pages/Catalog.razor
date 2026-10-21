@@ -1,0 +1,69 @@
+@page "/admin/catalog"
+@attribute [Authorize(Roles = "Admin")]
+@inject GameStateService Game
+@inject AppStorage Storage
+<PageTitle>Каталог треков · Music Quiz</PageTitle>
+<main class="catalog-shell">
+    <header class="catalog-header"><a class="brand" href="/admin"><span class="brand-icon">♫</span> MUSIC QUIZ</a><a class="button ghost" href="/admin">← На пульт</a></header>
+    <div class="section-title"><h1>Каталог треков</h1><span class="muted">Треков: @songs.Count</span></div>
+    @if (!string.IsNullOrEmpty(Error)) { <p class="error-banner" role="alert">@Error</p> }
+    @if (Saved == "1") { <p class="catalog-success" role="status">Каталог сохранён.</p> }
+    @if (!canEdit) { <section class="panel"><p>Каталог можно менять в лобби. Начни новую игру в пульте ведущего — история прошлых игр сохранится.</p></section> }
+    <div class="catalog-grid">
+        @if (canEdit)
+        {
+            <section class="panel catalog-editor">
+                <h2>@(draft.Id is null ? "Добавить трек" : "Редактировать трек")</h2>
+                <form method="post" action="/api/admin/catalog" enctype="multipart/form-data" data-enhance="false">
+                    <AntiforgeryToken />
+                    <input type="hidden" name="id" value="@draft.Id" />
+                    <label for="song-title">Название</label><input id="song-title" name="title" value="@draft.OriginalTitle" maxlength="200" required />
+                    <label for="song-artist">Исполнитель оригинала</label><input id="song-artist" name="artist" value="@draft.OriginalArtist" maxlength="200" required />
+                    <label for="song-cover">Кавер / версия</label><input id="song-cover" name="cover" value="@draft.CoverArtist" maxlength="200" />
+                    <div class="catalog-fields"><div><label for="song-points">Баллы</label><input id="song-points" name="points" type="number" min="1" max="1000000" step="1" value="@draft.Points" required /></div>
+                        <div><label for="song-order">Место в каталоге</label><input id="song-order" name="order" type="number" min="1" max="@(songs.Count + (draft.Id is null ? 1 : 0))" step="1" value="@draft.Order" required /></div></div>
+                    <label for="song-hint">Подсказка</label><textarea id="song-hint" name="hint" rows="6" maxlength="4000">@draft.Hint</textarea>
+                    <p class="muted form-help">Необязательно. Публикация подсказки уменьшает цену раунда вдвое.</p>
+                    <label for="song-audio">@(draft.Id is null ? "MP3-файл" : "Заменить MP3-файл")</label><input id="song-audio" name="audio" type="file" accept=".mp3,audio/mpeg" required="@(draft.Id is null)" />
+                    <p class="muted form-help">До @(Storage.MaxAudioBytes / 1024 / 1024) МБ. @(draft.Id is null ? "Аудио будет храниться на этом сервере." : "Оставь пустым, чтобы сохранить запись.")</p>
+                    <button class="button primary wide" type="submit">@(draft.Id is null ? "Добавить трек" : "Сохранить изменения")</button>
+                    @if (draft.Id is not null) { <a class="button ghost wide" href="/admin/catalog">Добавить другой трек</a> }
+                </form>
+                @if (draft.Id is not null) { <audio controls preload="none" src="@($"/api/admin/songs/{draft.Id}/audio")"></audio> }
+            </section>
+        }
+        <section class="panel catalog-list">
+            @if (songs.Count == 0) { <h2>Пока нет треков</h2><p class="muted">Загрузи первый MP3, укажи ответ и стоимость. Пересобирать сервер не нужно.</p> }
+            else
+            {
+                <div class="table-scroll"><table><thead><tr><th>№</th><th>Трек</th><th>Баллы</th><th></th></tr></thead><tbody>
+                    @foreach (var song in songs)
+                    {
+                        <tr><td>@song.Order</td><td><strong>@song.OriginalTitle</strong><div class="muted">@song.OriginalArtist</div><small class="muted">@(song.CoverArtist ?? "Оригинал") · @(string.IsNullOrEmpty(song.Hint) ? "Без подсказки" : "Есть подсказка")</small></td><td>@song.Points</td><td>
+                            @if (canEdit)
+                            {
+                                <a class="button small" href="@($"/admin/catalog?edit={song.Id}")">Изменить</a>
+                                <form method="post" action="/api/admin/catalog/delete" data-enhance="false" onsubmit="return confirm('Удалить трек и его MP3?')"><AntiforgeryToken /><input type="hidden" name="id" value="@song.Id" /><button class="button small ghost negative" type="submit">Удалить</button></form>
+                            }
+                        </td></tr>
+                    }
+                </tbody></table></div>
+            }
+        </section>
+    </div>
+</main>
+@code {
+    [SupplyParameterFromQuery] public string? Edit { get; set; }
+    [SupplyParameterFromQuery] public string? Error { get; set; }
+    [SupplyParameterFromQuery] public string? Saved { get; set; }
+    private IReadOnlyList<Song> songs = [];
+    private SongDraft draft = new();
+    private bool canEdit;
+    protected override async Task OnInitializedAsync()
+    {
+        var view = await Game.GetAdminAsync(); songs = view.Songs; canEdit = view.Game.Status == GameStatus.Lobby;
+        var song = songs.FirstOrDefault(x => x.Id == Edit);
+        draft = song is null ? new() { Order = songs.Count + 1 } : new() { Id = song.Id, OriginalTitle = song.OriginalTitle,
+            OriginalArtist = song.OriginalArtist, CoverArtist = song.CoverArtist, Points = song.Points, Order = song.Order, Hint = song.Hint };
+    }
+}

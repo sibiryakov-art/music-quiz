@@ -1,0 +1,26 @@
+@page "/admin/login"
+@inject AdminAccountService Accounts
+@inject NavigationManager Navigation
+<PageTitle>Вход ведущего · Music Quiz</PageTitle>
+<main class="login-shell">
+    <a href="/" class="brand"><span class="brand-icon">♫</span> MUSIC QUIZ</a>
+    <section class="login-card panel">
+        <h1>Вход ведущего</h1>
+        <p class="muted">Введи данные, заданные при настройке сервера.</p>
+        <form method="post" action="/auth/admin/login" data-enhance="false">
+            <AntiforgeryToken />
+            <label for="admin-username">Логин</label>
+            <input id="admin-username" name="username" autocomplete="username" maxlength="64" required autofocus />
+            <label for="admin-password">Пароль</label>
+            <input id="admin-password" name="password" type="password" autocomplete="current-password" maxlength="256" required />
+            @if (Error == "1") { <p class="error" role="alert">Неверный логин или пароль.</p> }
+            <button type="submit" class="button primary wide">Войти в пульт <span>→</span></button>
+        </form>
+        <a class="subtle-link" href="/">Я игрок</a>
+    </section>
+</main>
+@code {
+    [SupplyParameterFromQuery] public string? Error { get; set; }
+    protected override async Task OnInitializedAsync()
+    { if (!await Accounts.IsConfiguredAsync()) Navigation.NavigateTo("/admin/setup", true); }
+}

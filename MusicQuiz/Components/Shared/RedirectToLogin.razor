@@ -1,0 +1,3 @@
+@inject NavigationManager Navigation
+<a href="/admin/login">Войти как ведущий</a>
+@code { protected override void OnInitialized() => Navigation.NavigateTo("/admin/login", forceLoad: true); }

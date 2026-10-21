@@ -1,0 +1,14 @@
+@page "/Error"
+@using System.Diagnostics
+<PageTitle>Ошибка · Music Quiz</PageTitle>
+<main class="login-shell"><a class="brand" href="/"><span class="brand-icon">♫</span> MUSIC QUIZ</a>
+    <section class="login-card panel"><span class="eyebrow">СЛУЧИЛАСЬ ПАУЗА</span><h1>Не удалось<br />открыть страницу.</h1>
+        <p class="muted">Обнови страницу. Твоя игровая сессия сохранена. Если ошибка повторяется, сообщи ведущему.</p>
+        <a class="button primary wide" href="/">Вернуться в игру →</a>
+        @if (RequestId is not null) { <p class="muted" style="font-size:10px;margin-top:20px;overflow-wrap:anywhere">Код ошибки: @RequestId</p> }
+    </section></main>
+@code {
+    [CascadingParameter] private HttpContext? HttpContext { get; set; }
+    private string? RequestId;
+    protected override void OnInitialized() => RequestId = Activity.Current?.Id ?? HttpContext?.TraceIdentifier;
+}

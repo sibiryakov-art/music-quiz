@@ -1,0 +1,28 @@
+﻿<!DOCTYPE html>
+@inject IHttpContextAccessor Context
+<html lang="ru">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <base href="/" />
+    <ResourcePreloader />
+    <link rel="stylesheet" href="@Assets["app.css"]" />
+    <link rel="stylesheet" href="@Assets["MusicQuiz.styles.css"]" />
+    <ImportMap />
+    <HeadOutlet @rendermode="HeadRenderMode" />
+    <meta name="theme-color" content="#111119" />
+</head>
+
+<body>
+    <Routes />
+    <ReconnectModal />
+    <script src="@Assets["js/signalr.min.js"]"></script>
+    <script src="@Assets["js/quiz.js"]"></script>
+    <script src="@Assets["_framework/blazor.web.js"]"></script>
+</body>
+
+</html>
+@code {
+    private IComponentRenderMode? HeadRenderMode => Context.HttpContext?.Request.Path.Value is "/" or "/admin" ? InteractiveServer : null;
+}

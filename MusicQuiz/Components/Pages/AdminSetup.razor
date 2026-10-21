@@ -1,0 +1,36 @@
+@page "/admin/setup"
+@inject AdminAccountService Accounts
+@inject NavigationManager Navigation
+@inject IHttpContextAccessor Context
+<PageTitle>Настройка сервера · Music Quiz</PageTitle>
+<main class="login-shell">
+    <a href="/" class="brand"><span class="brand-icon">♫</span> MUSIC QUIZ</a>
+    <section class="login-card panel">
+        <h1>Настройка сервера</h1>
+        @if (local)
+        {
+            <p class="muted">Создай аккаунт ведущего. Затем добавь свои треки в каталог.</p>
+            <form method="post" action="/auth/admin/setup" data-enhance="false">
+                <AntiforgeryToken />
+                <label for="setup-username">Логин</label>
+                <input id="setup-username" name="username" minlength="3" maxlength="64" autocomplete="username" required autofocus />
+                <label for="setup-password">Пароль — не меньше 12 символов</label>
+                <input id="setup-password" name="password" type="password" minlength="12" maxlength="256" autocomplete="new-password" required />
+                <label for="setup-confirmation">Повтори пароль</label>
+                <input id="setup-confirmation" name="confirmation" type="password" minlength="12" maxlength="256" autocomplete="new-password" required />
+                @if (!string.IsNullOrEmpty(Error)) { <p class="error" role="alert">@Error</p> }
+                <button type="submit" class="button primary wide">Создать аккаунт <span>→</span></button>
+            </form>
+        }
+        else { <p class="muted">Открой эту страницу через localhost на компьютере, где запущен сервер. Первичная настройка из локальной сети недоступна.</p> }
+    </section>
+</main>
+@code {
+    [SupplyParameterFromQuery] public string? Error { get; set; }
+    private bool local;
+    protected override async Task OnInitializedAsync()
+    {
+        if (await Accounts.IsConfiguredAsync()) { Navigation.NavigateTo("/admin/login", true); return; }
+        local = AdminAccountService.CanConfigure(Context.HttpContext);
+    }
+}

@@ -1,0 +1,147 @@
+@page "/"
+@rendermode InteractiveServer
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject AdminAccountService Accounts
+
+<PageTitle>Music Quiz · Угадай, что играет</PageTitle>
+<main class="player-shell">
+    <header class="player-header">
+        <a class="brand" href="/"><span class="brand-icon">♫</span> MUSIC QUIZ</a>
+        <span class="connection @(connected ? "online" : "")"><i></i>@(connected ? "В сети" : "Соединение…")</span>
+    </header>
+    @if (!configured)
+    {
+        <section class="panel"><h1>Ждём ведущего</h1><p class="muted">Сервер ещё не настроен. Ведущий должен создать аккаунт на компьютере сервера.</p><a class="button primary" href="/admin">Я ведущий</a></section>
+    }
+    else if (me is null)
+    {
+        <section class="join-hero">
+            <span class="eyebrow" aria-hidden="true">&nbsp;</span>
+            <div class="hero-record" aria-hidden="true"><div>♫</div></div>
+            <h1>Знаешь эту<br /><em>песню?</em></h1>
+            <p class="muted">Слушай. Нажимай первым.<br />Отвечай вслух и забирай баллы.</p>
+        </section>
+        <form class="join-form panel" @onsubmit="Join" @onsubmit:preventDefault>
+            <label for="player-name">Как тебя зовут?</label>
+            <input id="player-name" placeholder="Твое имя" @bind="name" @bind:event="oninput" maxlength="30" autocomplete="nickname" required />
+            @if (error is not null) { <p class="error" role="alert">@error</p> }
+            <button type="submit" class="button primary wide" disabled="@(!connected || busy)">@(busy ? "Входим…" : "Войти в игру") <span>→</span></button>
+        </form>
+        <footer class="player-footer"><span aria-hidden="true"></span><a href="/admin">Ведущий ↗</a></footer>
+    }
+    else if (view is not null)
+    {
+        <div class="greeting">Привет, <strong>@me.Name</strong><span>Слушай внимательно ✦</span></div>
+        @if (view.Game.Status == GameStatus.Lobby)
+        {
+            <section class="panel lobby-card">
+                <span class="eyebrow">ТЫ В ИГРЕ</span><h1>Собираем<br />компанию.</h1>
+                <p class="muted">Ждем остальных. Ведущий скоро начнет.</p>
+                <div class="lobby-count">@view.Game.ActivePlayers <span>/ @view.Game.MaxPlayers</span></div>
+                <div class="name-chips">@foreach (var p in view.Game.Scoreboard.Where(x => x.HasActiveSession)) { <span>@p.Name</span> }</div>
+            </section>
+        }
+        else if (view.Game.Status == GameStatus.Finished)
+        {
+            <section class="final-heading"><span class="eyebrow">ВОТ ЭТО БЫЛО!</span><h1>Итоги игры<span>✦</span></h1><p class="muted">Кажется, у нас есть музыкальные эксперты.</p></section>
+            <section class="panel"><Scoreboard Rows="view.Game.Scoreboard" MyId="me.PlayerId" Final="true" /></section>
+            <section class="panel personal-stats">
+                <h2>Твоя статистика</h2>
+                <div class="stats-grid"><div><strong>@me.Statistics.Score</strong><span>Итоговый счет</span></div><div><strong>@me.Rank</strong><span>Место</span></div>
+                    <div><strong>@me.Statistics.CorrectAnswers</strong><span>Правильных</span></div><div><strong>@me.Statistics.IncorrectAnswers</strong><span>Ошибок</span></div>
+                    <div><strong>@me.Statistics.QueueEntries</strong><span>В очереди</span></div><div><strong>@me.Statistics.TotalPointsWon</strong><span>Заработано</span></div>
+                    <div><strong>@me.Statistics.TotalPointsLost</strong><span>Потеряно</span></div><div><strong>@Reaction(me.Statistics.AverageReactionMilliseconds)</strong><span>Средняя реакция</span></div>
+                    <div><strong>@Reaction(me.Statistics.MinReactionMilliseconds)</strong><span>Лучшая реакция</span></div></div>
+            </section>
+        }
+        else
+        {
+            var r = view.Game.Round;
+            <section class="round-top"><span class="eyebrow">@(r is null ? "ЖДЕМ ТРЕК" : $"ТРЕК {r.Number:00} / {view.Game.SongsCount:00}")</span>
+                <span class="price">@(r?.Points ?? 0)<small>баллов</small></span></section>
+            @if (r?.State == RoundState.Completed && r.Answer is not null)
+            {
+                <section class="panel answer-reveal"><span class="eyebrow">ПРАВИЛЬНЫЙ ОТВЕТ</span><h1>@r.Answer.Title</h1><p>@r.Answer.Artist</p>
+                    @if (r.Answer.CoverArtist is not null) { <p class="muted">Версия: @r.Answer.CoverArtist</p> }
+                    <div class="winner">@(r.WinnerName is null ? "В этот раз без победителя" : $"✦ {r.WinnerName} · +{r.Points}")</div>
+                    <p class="muted">Ждем следующий трек</p></section>
+            }
+            else
+            {
+                @if (r?.Hint is not null) { <aside class="hint-card"><span class="eyebrow">ПОДСКАЗКА · ПОЛОВИНА БАЛЛОВ</span><p>@r.Hint</p></aside> }
+                <div class="buzz-area">
+                    <button class="buzz-button @ButtonState" disabled="@(!CanBuzz || busy)" @onclick="Buzz">
+                        <span class="buzz-icon">@(ButtonState == "current" ? "✦" : ButtonState == "queued" ? "✓" : "♫")</span>
+                        <strong>@ButtonText</strong><small>@ButtonDescription</small>
+                    </button>
+                </div>
+                @if (r?.Queue.FirstOrDefault() is { } current && current.PlayerId != me.PlayerId)
+                { <p class="current-caption">Сейчас отвечает <strong>@current.Name</strong></p> }
+                @if (error is not null) { <p class="error" role="alert">@error</p> }
+            }
+            <div class="my-score panel"><div><span class="eyebrow">ТВОИ ОЧКИ</span><strong>@me.Statistics.Score.ToString("N0")</strong></div>
+                <div><span class="eyebrow">МЕСТО</span><strong>@me.Rank<small> / @view.Game.Scoreboard.Count</small></strong></div></div>
+        }
+        <p class="notice" aria-live="polite">@view.Game.Notice</p>
+        @if (view.Game.Status != GameStatus.Finished)
+        { <section class="panel leaderboard"><div class="section-title"><h2>Таблица лидеров</h2><span>↗</span></div><Scoreboard Rows="view.Game.Scoreboard" MyId="me.PlayerId" /></section> }
+    }
+</main>
+
+@code {
+    private DotNetObjectReference<Home>? reference;
+    private PlayerView? view;
+    private ScoreboardRow? me => view?.Game.Scoreboard.FirstOrDefault(x => x.PlayerId == view.PlayerId);
+    private string name = "";
+    private string? error;
+    private bool connected, busy;
+    private bool configured;
+    protected override async Task OnInitializedAsync() => configured = await Accounts.IsConfiguredAsync();
+    private QueueRow? entry => view?.Game.Round?.Queue.FirstOrDefault(x => x.PlayerId == view.PlayerId);
+    private bool CanBuzz => connected && view?.Game.Status == GameStatus.Playing && view.Game.Round is { AcceptingBuzzes: true, State: not RoundState.Completed } && !view.HasAttempted;
+    private string ButtonState => entry is { Position: 1 } ? "current" : entry is not null ? "queued" : CanBuzz ? "ready" : "waiting";
+    private string ButtonText => ButtonState switch { "current" => "ТВОЯ ОЧЕРЕДЬ", "queued" => "ТЫ В ОЧЕРЕДИ", "ready" => "ОТВЕТИТЬ", _ => "ПРИГОТОВЬСЯ" };
+    private string ButtonDescription => entry is not null ? entry.Position == 1 ? "Ответь вслух ведущему" : $"Твое место: {entry.Position}"
+        : view?.HasAttempted == true ? "Попытка использована. Жди новой фазы" : CanBuzz ? "Узнал? Нажми и ответь вслух" : connected ? "Слушай музыку и жди сигнала" : "Восстанавливаем соединение";
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            reference = DotNetObjectReference.Create(this);
+            try { await JS.InvokeVoidAsync("musicQuiz.start", reference); }
+            catch (JSDisconnectedException) { }
+        }
+    }
+    [JSInvokable] public async Task ReceiveState(PlayerView next)
+    {
+        if (!configured) configured = await Accounts.IsConfiguredAsync();
+        if (view is null || next.Game.Version >= view.Game.Version) { view = next; error = next.Error; }
+        await InvokeAsync(StateHasChanged);
+    }
+    [JSInvokable] public Task ConnectionChanged(bool online)
+    { connected = online; return InvokeAsync(StateHasChanged); }
+    private async Task Join()
+    {
+        if (busy || !connected) return;
+        busy = true; error = null;
+        try { var result = await JS.InvokeAsync<JoinResult>("musicQuiz.join", name); error = result.Error; if (result.View is not null) view = result.View; }
+        catch (JSException) { error = "Не удалось войти. Проверьте соединение и доступ к хранилищу браузера."; }
+        finally { busy = false; }
+    }
+    private async Task Buzz()
+    {
+        if (busy || !CanBuzz) return;
+        var round = view!.Game.Round!; busy = true; error = null;
+        try { var result = await JS.InvokeAsync<ActionResult>("musicQuiz.buzz", round.RoundId, round.Phase); error = result.Error; }
+        catch (JSException) { error = "Соединение прервалось. Дождись восстановления."; }
+        finally { busy = false; }
+    }
+    private static string Reaction(double? ms) => ms.HasValue ? $"{ms.Value / 1000:F2} с" : "—";
+    public async ValueTask DisposeAsync()
+    {
+        if (reference is null) return; // Static SSR never starts the browser connection.
+        try { await JS.InvokeVoidAsync("musicQuiz.stop"); } catch (JSDisconnectedException) { }
+        reference?.Dispose();
+    }
+}

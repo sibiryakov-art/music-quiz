@@ -1,0 +1,196 @@
+@page "/admin"
+@attribute [Authorize(Roles = "Admin")]
+@rendermode InteractiveServer
+@implements IAsyncDisposable
+@inject GameStateService Game
+@inject LanAddressService Lan
+@inject AdminAccessService Access
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@inject ILogger<Admin> Logger
+
+<PageTitle>Пульт ведущего · Music Quiz</PageTitle>
+@if (data is not null)
+{
+    var g = data.Game;
+    var r = g.Round;
+    var active = g.Status == GameStatus.Playing && r is { State: not RoundState.Completed };
+    var current = r?.Queue.FirstOrDefault();
+    <main class="admin-shell">
+        <header class="admin-header">
+            <div><a href="/admin" class="brand"><span class="brand-icon">♫</span> MUSIC QUIZ</a><span class="admin-badge">ПУЛЬТ ВЕДУЩЕГО</span></div>
+            <div class="header-actions"><a class="button small" href="/admin/catalog">Каталог треков</a><span class="connection online"><i></i>Локальная игра</span>
+                <form action="/auth/admin/logout" method="post" data-enhance="false"><AntiforgeryToken /><button class="button ghost small" type="submit">Выйти ↗</button></form></div>
+        </header>
+        <section class="admin-title"><div><h1>Пульт ведущего</h1></div>
+            <div class="game-summary"><div><strong>@g.ActivePlayers<small> / @g.MaxPlayers</small></strong><span>игроков в игре</span></div><div><strong>@g.PlayedCount<small> / @g.SongsCount</small></strong><span>треков сыграно</span></div></div></section>
+        <nav class="game-toolbar panel" aria-label="Управление игрой">
+            <span class="status-pill">@(g.Status == GameStatus.Lobby ? "Лобби" : g.Status == GameStatus.Finished ? "Итоги" : "Игра идет")</span>
+            @if (g.Status == GameStatus.Lobby) { <button class="button primary" disabled="@(busy || g.SongsCount == 0)" @onclick='() => Run("start")'>Начать игру →</button> }
+            @if (g.Status == GameStatus.Playing) { <button class="button" disabled="@(busy || active)" @onclick='() => Run("next")'>Следующий трек →</button> }
+            <button class="button ghost" disabled="@(busy || !data.CanUndo)" @onclick='() => Run("undo")'>↶ Отменить последнее действие</button>
+            <div class="toolbar-end">
+                @if (g.Status == GameStatus.Playing) { <button class="button ghost" disabled="@busy" @onclick='() => ConfirmRun("finish", "Завершить игру и показать итоги?")'>Завершить игру</button> }
+                <button class="button ghost" disabled="@busy" @onclick='() => ConfirmRun("new-game", "Начать новую игру? Текущие очки обнулятся, история сохранится.")'>Новая игра</button>
+            </div>
+        </nav>
+        @if (error is not null) { <div class="error-banner" role="alert">@error</div> }
+        @if (g.SongsCount == 0) { <section class="panel empty-catalog"><h2>Подготовь каталог</h2><p class="muted">Загрузи свои MP3, укажи ответы, подсказки и баллы.</p><a class="button primary" href="/admin/catalog">Добавить первый трек →</a></section> }
+        <div class="admin-grid">
+            <section class="panel track-panel">
+                <div class="section-title"><span class="eyebrow">СЕЙЧАС ИГРАЕТ</span><span class="muted">@(r is null ? "—" : $"{r.Number:00} / {g.SongsCount:00}")</span></div>
+                @if (data.CurrentSong is { } song)
+                {
+                    <div class="track-heading"><div class="mini-record" aria-hidden="true">♫</div><div><h2>@song.OriginalTitle</h2><p>@song.OriginalArtist</p><span class="muted">Версия: @(song.CoverArtist ?? "оригинал")</span></div><div class="track-price"><strong>@r!.Points</strong><span>баллов</span></div></div>
+                    <audio id="admin-audio" @key="r!.RoundId" data-round-id="@r.RoundId" controls preload="metadata" src="@($"/api/admin/songs/{song.Id}/audio")"></audio>
+                    <div class="audio-buttons"><button class="button small" disabled="@(!data.Playback.CanPlay)" @onclick="Play">▶ Play</button><button class="button small" @onclick="Pause">Ⅱ Pause</button><button class="button small ghost" @onclick="Stop">■ Stop</button><span class="muted">Ответы включаются с первым запуском</span></div>
+                    <div class="hint-preview"><div class="section-title"><span class="eyebrow">ПОДСКАЗКА</span><span class="tag @(r.HintUsed ? "tag-lime" : "")">@(r.HintUsed ? "Опубликована · ½ цены" : "Видна только тебе")</span></div>
+                        <p>@(song.Hint ?? "Для этого трека подсказка не задана.")</p>
+                        @if (!string.IsNullOrWhiteSpace(song.Hint)) { <button class="button hint-action" disabled="@(busy || !active || !r.AcceptingBuzzes || r.HintUsed)" @onclick='() => Run("hint")'>✦ Дать подсказку за половину баллов</button> }</div>
+                    <div class="round-controls">
+                        @if (active)
+                        {
+                            <button class="button ghost" disabled="@busy" @onclick='() => ConfirmRun("complete", "Пропустить трек без победителя и раскрыть ответ?")'>Пропустить трек</button>
+                        }
+                        <button class="button ghost small" disabled="@(busy || g.Status != GameStatus.Playing)" @onclick='() => ConfirmRun("reset-round", "Сбросить весь текущий раунд? Его начисления, штрафы и попытки отменятся; полная цена восстановится.")'>↺ Сбросить раунд</button>
+                    </div>
+                }
+                else { <div class="empty-track"><div class="mini-record">♫</div><h2>Выбери первый трек</h2><p class="muted">Начни игру и нажми «Следующий трек»<br />или выбери песню в каталоге ниже.</p></div> }
+            </section>
+            <section class="panel queue-panel">
+                <div class="section-title"><h2>Очередь ответов <span class="count-badge">@(r?.Queue.Count ?? 0)</span></h2><span class="live-dot">LIVE</span></div>
+                @if (current is not null)
+                {
+                    <div class="current-player"><span class="eyebrow">ОТВЕЧАЕТ СЕЙЧАС</span><h2><span>▶</span> @current.Name</h2></div>
+                    <div class="grade-buttons"><button class="button success" disabled="@busy" @onclick='() => Run("correct")'>✓ Правильно <small>+@r!.Points</small></button><button class="button danger" disabled="@busy" @onclick='() => Run("incorrect")'>✕ Неправильно <small>−@r!.Points</small></button></div>
+                    <button class="button ghost small wide" disabled="@busy" @onclick='() => Run("skip")'>Пропустить без штрафа →</button>
+                    <div class="queue-list">@foreach (var q in r!.Queue)
+                        { <div class="queue-item @(q.Position == 1 ? "first" : "")"><span class="rank">@q.Position.ToString("00")</span><strong>@q.Name</strong><div>
+                            @if (q.Position > 1) { <button title="Сделать текущим отвечающим" aria-label="Сделать @q.Name текущим отвечающим" disabled="@busy" @onclick='() => Run("make-current", playerId: q.PlayerId)'>↑</button> }
+                            <button title="Убрать из очереди" aria-label="Убрать @q.Name из очереди" disabled="@busy" @onclick='() => Run("remove-queue", playerId: q.PlayerId)'>×</button></div></div> }</div>
+                    <button class="button ghost small wide" disabled="@busy" @onclick='() => ConfirmRun("clear-queue", "Очистить очередь и возобновить музыку?")'>Очистить очередь</button>
+                }
+                else
+                {
+                    <div class="queue-empty"><span>◎</span><h3>Очередь пуста</h3><p class="muted">@(r?.State == RoundState.Completed ? "Раунд завершен. Можно включать следующий трек." : r?.AcceptingBuzzes == true ? "Как только игроки нажмут кнопку, они появятся здесь." : "Включи трек — ответы начнут приниматься автоматически.")</p></div>
+                }
+                <div class="queue-status"><i class="@(r?.AcceptingBuzzes == true ? "accepting" : "")"></i>@(r?.AcceptingBuzzes == true ? "Прием ответов открыт" : "Прием ответов закрыт")<span>Фаза @(r?.Phase ?? 0)</span></div>
+            </section>
+            <section class="panel admin-scoreboard"><div class="section-title"><h2>@(g.Status == GameStatus.Finished ? "Итоги игры" : "Таблица лидеров")</h2><span class="muted">@g.Scoreboard.Count игроков</span></div><Scoreboard Rows="g.Scoreboard" Final="@(g.Status == GameStatus.Finished)" /></section>
+            <section class="panel invite-panel"><div><span class="eyebrow">ПРИГЛАШАЙ ДРУЗЕЙ</span><h2>Сканируй.<br />Присоединяйся.</h2><p class="muted">Телефон и ноутбук должны<br />быть в одной сети Wi-Fi.</p>
+                    @if (addresses.Count > 1) { <select aria-label="Адрес локальной сети" @bind="joinAddress">@foreach (var address in addresses) { <option value="@address">@address</option> }</select> }
+                    <a class="lan-link" href="@joinAddress" target="_blank">@joinAddress ↗</a></div><img class="qr-code" src="@($"/api/admin/qr?url={Uri.EscapeDataString(joinAddress)}")" alt="QR-код для входа в игру" /></section>
+        </div>
+        <p class="notice admin-notice" aria-live="polite">✦ @g.Notice</p>
+        <details class="panel expandable" open="@(g.Status == GameStatus.Playing && data.CurrentSong is null)"><summary>Каталог треков <span>@g.SongsCount песен · выбрать вручную</span></summary>
+            <div class="table-scroll"><table class="songs-table"><thead><tr><th>№</th><th>Песня</th><th>Оригинал</th><th>Кавер / версия</th><th>Цена</th><th>Подсказка</th><th>Состояние</th><th></th></tr></thead><tbody>
+                @foreach (var s in data.Songs)
+                {
+                    var isCurrent = s.Id == data.CurrentSong?.Id;
+                    var played = data.PlayedSongIds.Contains(s.Id);
+                    <tr class="@(isCurrent ? "selected" : "")"><td>@s.Order.ToString("00")</td><td><strong>@s.OriginalTitle</strong></td><td>@s.OriginalArtist</td><td>@(s.CoverArtist ?? "—")</td><td><strong>@s.Points</strong></td><td>@(string.IsNullOrWhiteSpace(s.Hint) ? "—" : "Есть ✦")</td><td><span class="tag">@(played ? "Сыграна" : isCurrent ? "Текущая" : "Не сыграна")</span></td><td><button class="button small" disabled="@(busy || active || played || g.Status != GameStatus.Playing)" @onclick='() => Run("prepare", s.Id)'>Выбрать</button></td></tr>
+                }
+            </tbody></table></div></details>
+        <details class="panel expandable"><summary>Управление игроками <span>Счет, сессии и статистика</span></summary>
+            <div class="table-scroll"><table><thead><tr><th>Игрок</th><th>Очки</th><th>Верно / ошибки</th><th>В очереди</th><th>Заработано / потеряно</th><th>Реакция ср. / мин.</th><th>Коррекция счета</th><th>Сессия</th></tr></thead><tbody>
+                @foreach (var p in g.Scoreboard)
+                { <tr><td><strong>@p.Name</strong></td><td>@p.Statistics.Score</td><td>@p.Statistics.CorrectAnswers / @p.Statistics.IncorrectAnswers</td><td>@p.Statistics.QueueEntries</td><td>@p.Statistics.TotalPointsWon / @p.Statistics.TotalPointsLost</td><td>@Reaction(p.Statistics.AverageReactionMilliseconds) / @Reaction(p.Statistics.MinReactionMilliseconds)</td>
+                    <td><div class="score-edit"><input aria-label="Изменить счет @p.Name" type="number" min="-1000000" max="1000000" step="1" value="@Delta(p.PlayerId)" @onchange='e => SetDelta(p.PlayerId, e.Value?.ToString())' /><button class="button small" disabled="@busy" @onclick='() => Run("adjust", playerId: p.PlayerId, value: Delta(p.PlayerId))'>±</button></div></td>
+                    <td><div class="player-actions"><span class="tag">@(p.HasActiveSession ? "Активна" : "Свободна")</span><button class="button small ghost" disabled="@(busy || !p.HasActiveSession)" @onclick='() => ConfirmRun("release", $"Освободить имя {p.Name}? Старый токен перестанет работать, счет сохранится.", p.PlayerId)'>Освободить имя</button><button class="button small ghost negative" disabled="@busy" @onclick='() => ConfirmRun("remove-player", $"Удалить игрока {p.Name} и его текущий счет?", p.PlayerId)'>Удалить</button></div></td></tr> }
+            </tbody></table></div></details>
+        <details class="panel expandable"><summary>История игры <span>Раунды, попытки и изменения счета</span></summary>
+            <div class="table-scroll"><table><thead><tr><th>Трек</th><th>Начало</th><th>Завершение</th><th>Победитель</th><th>Цена</th><th>Подсказка</th></tr></thead><tbody>
+                @foreach (var h in data.History.OrderByDescending(x => x.StartedAt).Take(100))
+                { <tr><td>@h.SongTitle</td><td>@h.StartedAt.ToLocalTime().ToString("dd.MM HH:mm")</td><td>@(h.CompletedAt?.ToLocalTime().ToString("HH:mm") ?? "В процессе")</td><td>@(g.Scoreboard.FirstOrDefault(x => x.PlayerId == h.WinnerPlayerId)?.Name ?? "—")</td><td>@h.OriginalPoints → @h.FinalPoints</td><td>@(h.HintUsed ? "Да" : "Нет")</td></tr> }
+            </tbody></table><h3>Последние попытки</h3><table><thead><tr><th>Игрок</th><th>Трек</th><th>Фаза / место</th><th>Реакция</th><th>Ответ</th><th>Баллы</th></tr></thead><tbody>
+                @foreach (var a in data.Attempts.AsEnumerable().Reverse().Take(100))
+                { <tr><td>@a.PlayerName</td><td>@data.Songs.FirstOrDefault(x => x.Id == a.SongId)?.OriginalTitle</td><td>@a.Phase / @a.QueuePosition</td><td>@Reaction(a.ReactionMilliseconds)</td><td>@(a.IsCorrect ? "Правильно" : "Неправильно")</td><td>@a.PointsDelta.ToString("+0;-0;0")</td></tr> }
+            </tbody></table><h3>Изменения счета</h3><table><thead><tr><th>Время</th><th>Игрок</th><th>Изменение</th><th>Причина</th></tr></thead><tbody>
+                @foreach (var c in data.ScoreChanges.AsEnumerable().Reverse().Take(100))
+                { <tr><td>@c.At.ToLocalTime().ToString("dd.MM HH:mm:ss")</td><td>@c.PlayerName</td><td>@c.Delta.ToString("+0;-0;0")</td><td>@c.Reason</td></tr> }
+            </tbody></table></div></details>
+        <footer class="admin-footer"><span>MUSIC QUIZ</span><button class="button ghost small negative" disabled="@busy" @onclick='() => ConfirmRun("clear-statistics", "Полностью удалить всю статистику и историю, включая прошлые игры? Это действие нельзя отменить.")'>Полностью очистить статистику</button></footer>
+    </main>
+}
+@code {
+    private AdminView? data;
+    private bool busy, disposed;
+    private string? error;
+    private string joinAddress = "";
+    private IReadOnlyList<string> addresses = [];
+    private readonly Dictionary<Guid, int> deltas = [];
+    private DotNetObjectReference<Admin>? reference;
+    protected override async Task OnInitializedAsync()
+    {
+        if (!await Access.HasAccessAsync()) { Navigation.NavigateTo("/admin/login", true); return; }
+        addresses = Lan.GetAddresses(); joinAddress = Lan.PrimaryAddress;
+        Game.Changed += OnGameChanged;
+        data = await Game.GetAdminAsync();
+    }
+    private void OnGameChanged() { if (!disposed) _ = InvokeAsync(Refresh); }
+    private async Task Refresh()
+    {
+        if (disposed) return;
+        try {
+            if (!await Access.HasAccessAsync()) { Navigation.NavigateTo("/admin/login", true); return; }
+            var next = await Game.GetAdminAsync();
+            if (data is null || next.Game.Version >= data.Game.Version) data = next;
+            StateHasChanged();
+        } catch (Exception ex) { Logger.LogError(ex, "Admin refresh failed."); }
+    }
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            if (firstRender) { reference = DotNetObjectReference.Create(this); await JS.InvokeVoidAsync("musicQuiz.startAdmin", reference); }
+            if (data is not null) await JS.InvokeVoidAsync("musicQuiz.syncAdmin", data.Playback);
+        }
+        catch (JSDisconnectedException) { }
+    }
+    [JSInvokable] public async Task AudioEvent(string roundId, string action)
+    {
+        if (disposed || data?.Game.Round?.RoundId.ToString() != roundId || action is not ("play" or "pause")) return;
+        await Run(action);
+        await InvokeAsync(StateHasChanged);
+        try { if (data is not null) await JS.InvokeVoidAsync("musicQuiz.syncAdmin", data.Playback, true); }
+        catch (JSDisconnectedException) { }
+    }
+    [JSInvokable] public Task AudioError()
+    { error = "Браузер не смог включить музыку автоматически. Нажми Play на плеере."; return InvokeAsync(StateHasChanged); }
+    private async Task Run(string action, string? songId = null, Guid? playerId = null, int value = 0)
+    {
+        if (busy || data is null) return;
+        if (!await Access.HasAccessAsync()) { Navigation.NavigateTo("/admin/login", true); return; }
+        busy = true; error = null;
+        var r = data.Game.Round;
+        try {
+            var result = await Game.ExecuteAdminAsync(new(action, songId, playerId, value,
+                r?.RoundId, r?.Queue.FirstOrDefault()?.PlayerId, r?.Phase));
+            error = result.Error; data = await Game.GetAdminAsync();
+        } catch (Exception ex) { Logger.LogError(ex, "Admin action failed."); error = "Не удалось сохранить действие. Проверьте доступ к quiz.db и попробуйте снова."; }
+        finally { busy = false; }
+    }
+    private async Task ConfirmRun(string action, string message, Guid? playerId = null)
+    {
+        try { if (!busy && await JS.InvokeAsync<bool>("musicQuiz.confirm", message)) await Run(action, playerId: playerId); }
+        catch (JSDisconnectedException) { }
+    }
+    private async Task Play()
+    {
+        try { await JS.InvokeVoidAsync("musicQuiz.play"); error = null; }
+        catch (JSDisconnectedException) { }
+        catch (JSException) { error = "Не удалось воспроизвести MP3. Попробуйте кнопку Play на самом плеере."; }
+    }
+    private async Task Pause() { try { await JS.InvokeVoidAsync("musicQuiz.pause"); } catch (JSDisconnectedException) { } }
+    private async Task Stop() { try { await JS.InvokeVoidAsync("musicQuiz.stopAudio"); } catch (JSDisconnectedException) { } }
+    private int Delta(Guid id) => deltas.GetValueOrDefault(id);
+    private void SetDelta(Guid id, string? text) { if (int.TryParse(text, out var value)) deltas[id] = value; }
+    private static string Reaction(double? ms) => ms.HasValue ? $"{ms.Value / 1000:F2} с" : "—";
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true; Game.Changed -= OnGameChanged;
+        if (reference is null) return;
+        try { await JS.InvokeVoidAsync("musicQuiz.stopAdmin"); } catch (JSDisconnectedException) { }
+        reference.Dispose();
+    }
+}

@@ -1,0 +1,26 @@
+name: Build and test
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - run: dotnet restore MusicQuiz.sln
+      - run: dotnet build MusicQuiz.sln --no-restore
+      - run: dotnet test MusicQuiz.Tests --no-build
+      - name: Publish and smoke test on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./publish.ps1
+          dotnet run --project MusicQuiz.SmokeTests --no-build -- publish/win-x64/MusicQuiz.exe
